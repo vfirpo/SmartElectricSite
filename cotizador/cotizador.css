@@ -70,12 +70,25 @@ body {
   gap: 12px;
 }
 
+.brand-logo-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
 .brand-logo {
   width: 44px;
   height: 44px;
   border-radius: 8px;
   object-fit: cover;
   border: 1.5px solid var(--yellow);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.brand-logo-link:hover .brand-logo {
+  transform: scale(1.08);
+  box-shadow: 0 0 12px rgba(255, 210, 26, 0.6);
 }
 
 .brand-text h1 {
@@ -705,6 +718,12 @@ textarea.form-control {
   box-shadow: var(--shadow-lg);
 }
 
+.lock-logo-link {
+  display: inline-block;
+  text-decoration: none;
+  cursor: pointer;
+}
+
 .lock-box .lock-logo {
   width: 70px;
   height: 70px;
@@ -712,6 +731,12 @@ textarea.form-control {
   object-fit: cover;
   margin-bottom: 14px;
   border: 2px solid var(--yellow);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.lock-logo-link:hover .lock-logo {
+  transform: scale(1.08);
+  box-shadow: 0 0 14px rgba(255, 210, 26, 0.6);
 }
 
 .lock-box h2 {
