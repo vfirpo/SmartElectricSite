@@ -411,7 +411,7 @@
         </div>
 
         <!-- FILTROS DE BÚSQUEDA -->
-        <div style="display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap;">
+        <div class="history-toolbar">
           <input type="text" class="form-control" id="searchHistoryInput" placeholder="Buscar por cliente, dirección o N° de presupuesto..." style="flex: 1; min-width: 250px;">
           <select class="form-control" id="filterStatusSelect" style="width: 200px;">
             <option value="ALL">Todos los estados</option>
@@ -421,6 +421,9 @@
             <option value="Cobrado">Cobrado</option>
             <option value="Rechazado">Rechazado</option>
           </select>
+          <button type="button" class="btn btn-primary" id="btnRefreshHistory" title="Sincronizar y actualizar presupuestos desde Cloudflare D1">
+            🔄 Actualizar
+          </button>
         </div>
 
         <!-- TABLA DE HISTORIAL -->

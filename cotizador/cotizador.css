@@ -325,6 +325,11 @@ textarea.form-control {
   background: #c52936;
 }
 
+.btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .btn-sm {
   padding: 5px 10px;
   font-size: 0.8rem;
@@ -427,6 +432,27 @@ textarea.form-control {
 @media (max-width: 768px) {
   .add-bar-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+.history-toolbar {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.history-toolbar #btnRefreshHistory {
+  white-space: nowrap;
+  height: 40px;
+}
+
+@media (max-width: 600px) {
+  .history-toolbar #filterStatusSelect,
+  .history-toolbar #btnRefreshHistory {
+    flex: 1 1 100%;
+    width: 100% !important;
   }
 }
 

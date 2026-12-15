@@ -50,6 +50,9 @@
     sensitivity: 'base'
   });
 
+  let activeCloudSyncPromise = null;
+  let processingImagesCount = 0;
+
   // =========================================================================
   // 1. CAPA DE ALMACENAMIENTO INDEXEDDB (CAPACIDAD ILIMITADA PARA FOTOS Y HISTORIAL)
   // =========================================================================
@@ -345,41 +348,134 @@
     }
   }
 
-  async function syncWithCloud() {
+  function isBudgetDetailIncomplete(budget) {
+    if (!budget) return true;
+    if (!Array.isArray(budget.items) || budget.items.length === 0) return true;
+    const expectedDiag = Number(budget.diagnosticsCount) || 0;
+    const diags = Array.isArray(budget.diagnostics) ? budget.diagnostics : [];
+    if (diags.length < expectedDiag) return true;
+    if (diags.some(d => !d.imageDataUrl)) return true;
+    return false;
+  }
+
+  function applyCloudSummaryToLocal(local, cb) {
+    local.number = cb.number;
+    local.date = cb.date;
+    local.validity = cb.validity;
+    local.status = cb.status;
+    local.discountPercent = cb.discountPercent;
+    local.materialsAmount = cb.materialsAmount;
+    local.grandTotal = cb.grandTotal;
+    local.notes = cb.notes;
+    local.client = cb.client;
+    local.diagnosticsCount = cb.diagnosticsCount;
+    local.createdAt = cb.createdAt;
+    local._syncedFromCloud = true;
+    local._pendingCloudSync = false;
+    local._needsCloudDetail = true;
+  }
+
+  async function resolveFullBudget(id, { showLoadingToast = true } = {}) {
+    const local = getSavedBudgets().find(x => x.id === id) || null;
+    const canFetchCloud = window.location.protocol !== 'file:' && Boolean(getApiToken());
+
+    if (canFetchCloud && !local?._pendingCloudSync) {
+      if (showLoadingToast) {
+        showToast('Cargando detalle e imágenes desde Cloudflare D1...');
+      }
+      const full = await CloudAPI.fetchOne(id);
+      if (full) {
+        full.diagnosticsCount = Array.isArray(full.diagnostics) ? full.diagnostics.length : 0;
+        full._syncedFromCloud = true;
+        full._pendingCloudSync = false;
+        full._needsCloudDetail = false;
+        await StorageDB.save(full);
+        return full;
+      }
+    }
+
+    if (!local) {
+      alert('No se encontró el presupuesto solicitado.');
+      return null;
+    }
+
+    if (isBudgetDetailIncomplete(local)) {
+      alert('No se pudo descargar el detalle completo (ítems o imágenes) desde Cloudflare D1.\n\nVerificá tu conexión a internet o presioná "🔄 Actualizar" e intentá nuevamente.');
+      return null;
+    }
+
+    return local;
+  }
+
+  async function performCloudSync() {
+    if (window.location.protocol === 'file:' || !getApiToken()) {
+      updateCloudStatusBadge(false);
+      return false;
+    }
+
     updateCloudStatusBadge(false, '☁️ Conectando...');
     const cloudBudgets = await CloudAPI.fetchAll();
 
-    if (Array.isArray(cloudBudgets)) {
-      // 1. Integrar presupuestos de la nube a local
-      for (const cb of cloudBudgets) {
-        const local = StorageDB.cache.find(l => l.id === cb.id);
-        if (!local) {
-          await StorageDB.save(cb);
-        } else {
-          local.number = cb.number;
-          local.date = cb.date;
-          local.status = cb.status;
-          local.grandTotal = cb.grandTotal;
-          local.client = cb.client;
-          await StorageDB.save(local);
-        }
-      }
-
-      // 2. Subir a la nube presupuestos pendientes. No reportar D1 activa si alguno falla.
-      let pendingUploadFailed = false;
-      for (const lb of StorageDB.cache) {
-        if (!cloudBudgets.some(cb => cb.id === lb.id)) {
-          const result = await saveToCloudWithRetry(lb);
-          if (!result.ok) pendingUploadFailed = true;
-        }
-      }
-
-      updateCloudStatusBadge(!pendingUploadFailed);
-      renderHistoryTable();
-      updateHistoryCounter();
-    } else {
+    if (!Array.isArray(cloudBudgets)) {
       updateCloudStatusBadge(false);
+      return false;
     }
+
+    const cloudIds = new Set(cloudBudgets.map(cb => cb.id));
+
+    // 1. Integrar presupuestos de la nube al almacenamiento local
+    for (const cb of cloudBudgets) {
+      const local = StorageDB.cache.find(l => l.id === cb.id);
+      if (!local) {
+        await StorageDB.save({
+          ...cb,
+          _syncedFromCloud: true,
+          _pendingCloudSync: false,
+          _needsCloudDetail: true
+        });
+      } else if (!local._pendingCloudSync) {
+        applyCloudSummaryToLocal(local, cb);
+        await StorageDB.save(local);
+      }
+    }
+
+    // 2. Subir pendientes offline o limpiar presupuestos eliminados en otro dispositivo
+    let pendingUploadFailed = false;
+    for (const lb of [...StorageDB.cache]) {
+      const existsInCloud = cloudIds.has(lb.id);
+      if (!existsInCloud && lb._syncedFromCloud && !lb._pendingCloudSync) {
+        await StorageDB.delete(lb.id);
+        continue;
+      }
+
+      if (!existsInCloud || lb._pendingCloudSync) {
+        const result = await saveToCloudWithRetry(lb);
+        if (result.ok) {
+          lb._syncedFromCloud = true;
+          lb._pendingCloudSync = false;
+          lb._needsCloudDetail = false;
+          await StorageDB.save(lb);
+        } else {
+          pendingUploadFailed = true;
+        }
+      }
+    }
+
+    updateCloudStatusBadge(!pendingUploadFailed);
+    renderHistoryTable();
+    updateHistoryCounter();
+    return !pendingUploadFailed;
+  }
+
+  async function syncWithCloud({ force = false } = {}) {
+    if (activeCloudSyncPromise) {
+      if (!force) return activeCloudSyncPromise;
+      await activeCloudSyncPromise;
+    }
+    activeCloudSyncPromise = performCloudSync().finally(() => {
+      activeCloudSyncPromise = null;
+    });
+    return activeCloudSyncPromise;
   }
 
   // =========================================================================
@@ -532,6 +628,9 @@
 
         if (targetId === 'tab-history') {
           renderHistoryTable();
+          if (getApiToken()) {
+            syncWithCloud();
+          }
         } else if (targetId === 'tab-master') {
           renderMasterCmoTable();
         }
@@ -642,31 +741,36 @@
       const fileList = Array.from(files || []);
       if (fileList.length === 0) return;
 
+      processingImagesCount += 1;
       showToast(`Procesando ${fileList.length} imagen(es)...`);
 
-      for (let i = 0; i < fileList.length; i++) {
-        const file = fileList[i];
-        try {
-          const comp = await compressImageFile(file);
-          const diagItem = {
-            id: 'diag-' + Date.now().toString(36) + Math.random().toString(36).substr(2, 4),
-            title: `Hallazgo #${currentBudget.diagnostics.length + 1}`,
-            criticidad: '',
-            description: '',
-            imageDataUrl: comp.dataUrl,
-            origKb: comp.origKb,
-            compKb: comp.compKb
-          };
-          currentBudget.diagnostics.push(diagItem);
-        } catch (err) {
-          console.error('Error al procesar foto', err);
-          alert('Hubo un problema al procesar la imagen ' + file.name);
+      try {
+        for (let i = 0; i < fileList.length; i++) {
+          const file = fileList[i];
+          try {
+            const comp = await compressImageFile(file);
+            const diagItem = {
+              id: 'diag-' + Date.now().toString(36) + Math.random().toString(36).substr(2, 4),
+              title: `Hallazgo #${currentBudget.diagnostics.length + 1}`,
+              criticidad: '',
+              description: '',
+              imageDataUrl: comp.dataUrl,
+              origKb: comp.origKb,
+              compKb: comp.compKb
+            };
+            currentBudget.diagnostics.push(diagItem);
+          } catch (err) {
+            console.error('Error al procesar foto', err);
+            alert('Hubo un problema al procesar la imagen ' + file.name);
+          }
         }
-      }
 
-      renderDiagnosticCards();
-      if (inputElement) inputElement.value = '';
-      showToast('Fotografías optimizadas y agregadas al presupuesto.');
+        renderDiagnosticCards();
+        if (inputElement) inputElement.value = '';
+        showToast('Fotografías optimizadas y agregadas al presupuesto.');
+      } finally {
+        processingImagesCount = Math.max(0, processingImagesCount - 1);
+      }
     };
 
     if (fileInput) {
@@ -695,10 +799,13 @@
       const card = document.createElement('div');
       card.className = 'diagnostic-card-editor';
 
-      const ratioSaved = diag.origKb > 0 ? Math.round((1 - (diag.compKb / diag.origKb)) * 100) : 0;
-      const sizeText = diag.origKb > 0 
-        ? `${diag.origKb} KB ➔ ${diag.compKb} KB (-${ratioSaved}%)` 
-        : `${diag.compKb} KB`;
+      const estimatedKb = diag.compKb || (diag.imageDataUrl ? Math.round((diag.imageDataUrl.length * 3 / 4) / 1024) : 0);
+      const ratioSaved = (diag.origKb > 0 && estimatedKb > 0)
+        ? Math.round((1 - (estimatedKb / diag.origKb)) * 100)
+        : 0;
+      const sizeText = (diag.origKb > 0 && estimatedKb > 0)
+        ? `${diag.origKb} KB ➔ ${estimatedKb} KB (-${ratioSaved}%)`
+        : `${estimatedKb} KB`;
 
       card.innerHTML = `
         <div class="diag-thumb-box">
@@ -1092,6 +1199,11 @@
   // 8. GUARDAR Y GESTIONAR HISTORIAL (INDEXEDDB)
   // =========================================================================
   async function saveCurrentBudget() {
+    if (processingImagesCount > 0) {
+      alert('Todavía se están optimizando las imágenes adjuntas. Esperá un segundo e intentá guardar nuevamente.');
+      return;
+    }
+
     const clientName = document.getElementById('clientName').value.trim();
     if (!clientName) {
       alert('Por favor ingresá el nombre del cliente o empresa.');
@@ -1126,8 +1238,11 @@
 
     // Clonar para conservar una copia local de seguridad mientras D1 confirma la escritura.
     const toSave = JSON.parse(JSON.stringify(currentBudget));
+    toSave.diagnosticsCount = Array.isArray(toSave.diagnostics) ? toSave.diagnostics.length : 0;
+    toSave._pendingCloudSync = true;
     await StorageDB.save(toSave);
     updateHistoryCounter();
+    renderHistoryTable();
 
     const saveButton = document.getElementById('btnSaveBudget');
     saveButton.disabled = true;
@@ -1135,7 +1250,12 @@
     try {
       const result = await saveToCloudWithRetry(toSave);
       if (result.ok) {
+        toSave._pendingCloudSync = false;
+        toSave._syncedFromCloud = true;
+        toSave._needsCloudDetail = false;
+        await StorageDB.save(toSave);
         updateCloudStatusBadge(true);
+        renderHistoryTable();
         showToast(`Presupuesto ${currentBudget.number} guardado y sincronizado en Cloudflare D1.`);
       } else {
         updateCloudStatusBadge(false);
@@ -1290,20 +1410,9 @@
     tbody.querySelectorAll('[data-print-id]').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         const id = e.currentTarget.getAttribute('data-print-id');
-        let b = getSavedBudgets().find(x => x.id === id);
+        const b = await resolveFullBudget(id);
         if (!b) return;
-
-        // Si faltan ítems O si hay diagnósticos sin imágenes (vienen solo como resumen del listado), cargar detalle completo
-        const missingImagesForPrint = Array.isArray(b.diagnostics) &&
-          b.diagnostics.length > 0 &&
-          b.diagnostics.some(d => !d.imageDataUrl);
-        if (!b.items || b.items.length === 0 || missingImagesForPrint) {
-          showToast('Cargando detalle desde Cloudflare D1...');
-          const full = await CloudAPI.fetchOne(id);
-          if (full) b = full;
-        }
-
-        printBudget(b);
+        await printBudget(b);
       });
     });
 
@@ -1314,15 +1423,8 @@
     tbody.querySelectorAll('[data-wa-id]').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         const id = e.currentTarget.getAttribute('data-wa-id');
-        let b = getSavedBudgets().find(x => x.id === id);
+        const b = await resolveFullBudget(id);
         if (!b) return;
-
-        if (!b.items || b.items.length === 0 ||
-            (Array.isArray(b.diagnostics) && b.diagnostics.some(d => !d.imageDataUrl))) {
-          const full = await CloudAPI.fetchOne(id);
-          if (full) b = full;
-        }
-
         openWhatsappBudget(b);
       });
     });
@@ -1333,24 +1435,13 @@
   }
 
   async function loadBudgetToEditor(id) {
-    const budgets = getSavedBudgets();
-    let b = budgets.find(x => x.id === id);
+    const b = await resolveFullBudget(id);
     if (!b) return;
 
-    // Si faltan ítems O si hay diagnósticos sin imagen (quedaron solo como resumen de D1), descargar detalle completo
-    const missingImages = Array.isArray(b.diagnostics) &&
-      b.diagnostics.length > 0 &&
-      b.diagnostics.some(d => !d.imageDataUrl);
-    if (!b.items || b.items.length === 0 || missingImages) {
-      showToast('Descargando detalle completo desde Cloudflare D1...');
-      const full = await CloudAPI.fetchOne(id);
-      if (full) {
-        b = full;
-        await StorageDB.save(full);
-      }
-    }
-
     currentBudget = JSON.parse(JSON.stringify(b));
+    delete currentBudget._syncedFromCloud;
+    delete currentBudget._pendingCloudSync;
+    delete currentBudget._needsCloudDetail;
     if (!Array.isArray(currentBudget.diagnostics)) {
       currentBudget.diagnostics = [];
     }
@@ -1378,13 +1469,15 @@
     showToast(`Presupuesto ${currentBudget.number} cargado en el editor.`);
   }
 
-  function duplicateBudget(id) {
-    const budgets = getSavedBudgets();
-    const b = budgets.find(x => x.id === id);
+  async function duplicateBudget(id) {
+    const b = await resolveFullBudget(id);
     if (!b) return;
 
     const copy = JSON.parse(JSON.stringify(b));
     copy.id = null;
+    delete copy._syncedFromCloud;
+    delete copy._pendingCloudSync;
+    delete copy._needsCloudDetail;
     // Los IDs de ítems y diagnósticos son únicos en D1. La copia debe recibir
     // IDs nuevos al guardarse; de lo contrario D1 rechaza el lote por duplicados.
     copy.items = (copy.items || []).map(item => ({ ...item, id: null }));
@@ -1423,8 +1516,39 @@
     renderHistoryTable();
 
     // Eliminar también de Cloudflare D1
-    await CloudAPI.delete(id);
-    showToast('Presupuesto eliminado de tu dispositivo y de la nube.');
+    if (window.location.protocol !== 'file:' && getApiToken()) {
+      const cloudDeleted = await CloudAPI.delete(id);
+      if (cloudDeleted) {
+        showToast('Presupuesto eliminado de tu dispositivo y de Cloudflare D1.');
+      } else {
+        showToast('Eliminado localmente, pero no se pudo confirmar en Cloudflare D1.');
+      }
+    } else {
+      showToast('Presupuesto eliminado de tu dispositivo.');
+    }
+  }
+
+  async function refreshHistoryGrid() {
+    const btnRefresh = document.getElementById('btnRefreshHistory');
+    if (btnRefresh) {
+      btnRefresh.disabled = true;
+      btnRefresh.textContent = '⏳ Actualizando...';
+    }
+    try {
+      const ok = await syncWithCloud({ force: true });
+      renderHistoryTable();
+      updateHistoryCounter();
+      if (ok) {
+        showToast('Grilla de presupuestos actualizada desde Cloudflare D1.');
+      } else {
+        showToast('No se pudo conectar con la nube. Mostrando datos locales.');
+      }
+    } finally {
+      if (btnRefresh) {
+        btnRefresh.disabled = false;
+        btnRefresh.textContent = '🔄 Actualizar';
+      }
+    }
   }
 
   // =========================================================================
@@ -1485,6 +1609,10 @@
 
     document.getElementById('searchHistoryInput').addEventListener('input', renderHistoryTable);
     document.getElementById('filterStatusSelect').addEventListener('change', renderHistoryTable);
+    const btnRefreshHistory = document.getElementById('btnRefreshHistory');
+    if (btnRefreshHistory) {
+      btnRefreshHistory.addEventListener('click', refreshHistoryGrid);
+    }
   }
 
   // =========================================================================
@@ -1663,9 +1791,13 @@
           ? `<div class="print-diag-desc">${escapeHtml(diag.description)}</div>` 
           : '';
 
+        const imgHtml = diag.imageDataUrl
+          ? `<img src="${diag.imageDataUrl}" alt="Diagnóstico">`
+          : `<div style="font-size: 8pt; color: #7b8a97; text-align: center; padding: 12px;">Sin imagen disponible</div>`;
+
         card.innerHTML = `
           <div class="print-diag-img-wrap">
-            <img src="${diag.imageDataUrl}" alt="Diagnóstico">
+            ${imgHtml}
           </div>
           <div class="print-diag-body">
             ${badgeHtml}
@@ -1727,7 +1859,36 @@
     document.getElementById('printTermsText').textContent = budget.notes || DEFAULT_TERMS;
   }
 
-  function printBudget(budget) {
+  async function waitForPrintImages() {
+    const printSection = document.getElementById('printSection');
+    if (!printSection) return;
+    const images = Array.from(printSection.querySelectorAll('img'));
+
+    await Promise.all(images.map(img => {
+      if (!img.getAttribute('src')) return Promise.resolve();
+      const loadAndDecode = async () => {
+        if (!img.complete) {
+          await new Promise(resolve => {
+            img.addEventListener('load', resolve, { once: true });
+            img.addEventListener('error', resolve, { once: true });
+          });
+        }
+        if (typeof img.decode === 'function') {
+          try {
+            await img.decode();
+          } catch {}
+        }
+      };
+      return Promise.race([
+        loadAndDecode(),
+        new Promise(resolve => setTimeout(resolve, 3000))
+      ]);
+    }));
+
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+
+  async function printBudget(budget) {
     const previousTitle = document.title;
     const number = String(budget.number || 'Sin número').trim();
     document.title = `Smart Electric Presupuesto ${number}`;
@@ -1738,10 +1899,11 @@
     }, { once: true });
 
     fillPrintTemplate(budget);
+    await waitForPrintImages();
     window.print();
   }
 
-  function triggerPrintPreview() {
+  async function triggerPrintPreview() {
     if (currentBudget.items.length === 0) {
       alert('Agregá al menos un ítem al presupuesto para generar la vista imprimible.');
       return;
@@ -1758,7 +1920,7 @@
     };
     currentBudget.notes = document.getElementById('budgetNotes').value;
 
-    printBudget(currentBudget);
+    await printBudget(currentBudget);
   }
 
   // =========================================================================
