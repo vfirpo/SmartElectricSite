@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El picnic de Pancho y Papi</title>
+<meta name="claude:search" content="Juego de plataformas corto de estilo 16 bits para el teléfono. Se junta comida, se esquivan y golpean notas musicales y al final hay un picnic.">
+<style>
+:root{--bg:#1d2145;--ink:#fff6d8;--btn:#e8486b;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f4e9c4;--ink:#1d2145;color-scheme:light}}
+:root[data-theme=light]{--bg:#f4e9c4;--ink:#1d2145;color-scheme:light}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px "Press Start 2P",monospace;text-align:center;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block;margin:0 auto;width:min(100%,150vh);image-rendering:pixelated;image-rendering:crisp-edges;image-rendering:pixelated}
+#pad{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:10px}
+button{font:inherit;font-size:13px;min-width:64px;min-height:56px;border:0;border-bottom:5px solid #0006;background:var(--btn);color:#fff;touch-action:none}
+p{font-size:10px;line-height:1.8;padding:0 10px}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
+</head><body>
+<canvas id="c" width="480" height="288" aria-label="Juego"></canvas>
+<div id="pad">
+<button data-k="l" aria-label="Izquierda">◀</button><button data-k="r" aria-label="Derecha">▶</button>
+<button data-k="j">Saltar</button><button data-k="h">Pegar</button><button data-k="s">Cambiar</button><button data-k="m">Música</button>
+</div>
+<p>Pancho junta medialunas y Papi vasos de chocolatada. Con “Cambiar” elegís a quién manejar.</p>
+<script>
+// Para otro regalo, cambiá estos datos
+const CFG={meta:8,
+ heroes:[{n:'Pancho',pelo:'#15121c',largo:4,ropa:'#e8486b',comida:'medialuna'},
+         {n:'Papi',pelo:'#15121c',largo:3,ropa:'#3b7dd8',comida:'chocolatada'}],
+ enemigo:'Profe Arte',final:'¡Feliz picnic!'};
+const x=document.getElementById('c').getContext('2d'),K={};x.scale(2,2);
+let st,p,a,food,foes,um,cam,t,next;
+function R(c,a,b,w,h){x.fillStyle=c;x.fillRect(Math.round(a*2)/2,Math.round(b*2)/2,w,h)}
+// caja con contorno, luz y sombra
+function B(c,a,b,w,h){R('#1a1020',a-.5,b-.5,w+1,h+1);R(c,a,b,w,h);R('#fff5',a,b,w,.5);R('#fff3',a,b,1,h);R('#0004',a+w-1.5,b,1.5,h);R('#0003',a,b+h-1,w,1)}
+function E(c,a,b,rx,ry){x.fillStyle=c;x.beginPath();x.ellipse(a,b,rx,ry,0,0,7);x.fill()}
+function T(s,a,b,c){x.font='8px "Press Start 2P",monospace';x.textAlign='center';R('#0008',a-s.length*4-2,b-9,s.length*8+4,12);x.fillStyle=c||'#fff';x.fillText(s,a,b)}
+function reset(){st='inicio';a=0;cam=0;t=0;next=0;foes=[];um=[];food=[];
+ p=CFG.heroes.map((h,i)=>({h,x:40-i*20,y:0,v:0,d:1,n:0,hit:0,inv:0}));
+ for(let i=0;i<40;i++)food.push({k:i%2,x:100+i*45,y:i%3?0:28})}
+let au;function beep(f){try{au=au||new AudioContext();const o=au.createOscillator(),g=au.createGain();o.type='square';o.frequency.value=f;g.gain.value=.04;o.connect(g);g.connect(au.destination);o.start();o.stop(au.currentTime+.08)}catch(e){}}
+function press(k){musica();if(k=='m'){mudo=!mudo;return}if(st!='juego'){if(st=='inicio')st='juego';else if(t>60)reset();return}
+ const q=p[a];if(k=='s'){a=1-a;beep(330)}if(k=='j'&&!q.y){q.v=4;beep(440)}if(k=='h'){q.hit=14;beep(180)}}
+function down(k){if(!K[k]){K[k]=1;press(k)}}
+document.querySelectorAll('button').forEach(b=>{const k=b.dataset.k;b.onpointerdown=e=>{e.preventDefault();down(k)};b.onpointerup=b.onpointerleave=b.onpointercancel=()=>K[k]=0});
+const M={ArrowLeft:'l',ArrowRight:'r',ArrowUp:'j',' ':'h',c:'s'};
+onkeydown=e=>{const k=M[e.key];if(k){e.preventDefault();down(k)}};onkeyup=e=>K[M[e.key]]=0;
+document.getElementById('c').onpointerdown=()=>{if(st!='juego')press()};
+function persona(a,y,d,pelo,largo,ropa,walk,vest){
+ const s=walk?[0,1.5,0,-1.5][(t>>3)%4]:0,b=walk?(t>>3)%2*.5:0;
+ E('#0003',a,y,8,1.5);
+ [-1,1].forEach(i=>{const n=a+i*2.5-1.5+s*i;B(vest?'#f2b58c':'#38406b',n,y-9,3,8);B('#7a3f28',n-.5+d*.5,y-2.5,4,2.5)});
+ y-=b;B(pelo,d>0?a-6:a+2,y-28,4,largo+2);
+ B(ropa,a-5,y-19,10,11);
+ if(vest){B(ropa,a-6.5,y-11,13,6);for(let i=0;i<9;i++)R('#fff',a-4+i%3*3.5,y-17+(i/3|0)*4,1,1);R('#fff',a-3,y-13,6,.5)}
+ else R('#fff6',a-2,y-19,4,1.5);
+ B(ropa,a-d*4-1.5,y-18,3,4);B('#f2b58c',a-d*4-1.5+s*.5,y-14,3,5);
+ B('#f2b58c',a-4.5,y-28,9,9);
+ B(pelo,a-5.5,y-30.5,11,4);R('#fff5',a-3,y-30,5,.5);R(pelo,d>0?a-5.5:a+2.5,y-27,3,3);
+ const o=a+(d>0?1:-3);R('#fff',o,y-25,2,2);R('#223',o+(d>0?1:0),y-25,1,2);R('#b5524a',o,y-21.5,2,.5);R('#f07a7a88',o-d,y-23,1.5,1)}
+function comida(k,a,y){if(k=='medialuna'){x.lineCap='round';[['#1a1020',5],['#d98a2b',4],['#ffd27a',1.5]].forEach(([c,w])=>{x.strokeStyle=c;x.lineWidth=w;x.beginPath();x.arc(a,y-2,5,3.4,6.02);x.stroke()})}
+ else{B('#dff2ff',a-4,y-11,8,11);R('#8a4f2a',a-3,y-8,6,7);R('#c98d5f',a-3,y-8,6,1.5);R('#e8486b',a+1,y-14,1.5,6)}}
+function paraguas(a,y){const c=['#ffe14a','#ff6fa5','#7df0ff'][(t>>4)%3];E('#1a1020',a-2,y+2,4,3);R('#1a1020',a,y-8,2.5,10);R('#1a1020',a,y-8,6,3.5);E(c,a-2,y+2,3,2);R(c,a+.5,y-7.5,1.5,9);R(c,a+1,y-7.5,4.5,2)}
+// música original: melodía y bajo en bucle
+const MEL=[67,67,72,0,72,74,76,0,77,76,74,0,79,0,0,0,76,76,74,72,74,0,69,0,71,72,74,71,72,0,72,0],BAJO=[48,41,43,48];
+let paso=0,mudo=0,reloj;
+function nota(m,tipo,vol,dur){const o=au.createOscillator(),g=au.createGain(),n=au.currentTime;o.type=tipo;o.frequency.value=440*2**((m-69)/12);g.gain.setValueAtTime(vol,n);g.gain.exponentialRampToValueAtTime(.001,n+dur);o.connect(g);g.connect(au.destination);o.start(n);o.stop(n+dur)}
+function musica(){try{au=au||new AudioContext();au.resume();if(!reloj)reloj=setInterval(()=>{const i=paso++%32;if(mudo||document.hidden)return;if(MEL[i])nota(MEL[i],'square',.03,.16);nota(BAJO[i>>3]+(i%2)*12,'triangle',.09,.13)},165)}catch(e){}}
+function update(){t++;if(st!='juego')return;const q=p[a],o=p[1-a];
+ const m=(K.r?1:0)-(K.l?1:0);q.x=Math.max(cam+8,q.x+m*1.5);if(m)q.d=m;q.m=m;
+ const gap=q.x-q.d*22-o.x;o.m=Math.abs(gap)>3;if(o.m){o.x+=Math.sign(gap)*Math.min(1.6,Math.abs(gap));o.d=Math.sign(gap)}
+ if(q.y>8&&!o.y)o.v=4;
+ p.forEach(h=>{h.y+=h.v;h.v-=.22;if(h.y<=0){h.y=0;h.v=0}if(h.hit)h.hit--;if(h.inv)h.inv--});
+ cam=Math.max(cam,q.x-100);
+ // comida: cada uno junta solo la suya, y se repone adelante
+ food.forEach(f=>{const h=p[f.k];if(h.n<CFG.meta&&Math.abs(h.x-f.x)<9&&Math.abs(h.y-f.y)<14){h.n++;f.x=-999;beep(880)}
+  if(f.x<cam-20)f.x=cam+600+Math.random()*200});
+ if(--next<0&&foes.length<2){next=170+Math.random()*100;foes.push({x:cam+260,c:40,vida:2})}
+ foes.forEach(e=>{if(e.x>cam+200)e.x-=.8;if(--e.c<0){e.c=100;um.push({x:e.x-8,y:Math.random()<.5?8:16,v:-1.7})}
+  if(q.hit==13&&Math.abs(e.x-q.x-q.d*14)<15){e.vida--;e.x+=q.d*8;beep(120)}});
+ um.forEach(u=>{u.x+=u.v;
+  if(q.hit&&Math.abs(u.x-q.x-q.d*12)<10){u.x=-999;beep(600)}
+  p.forEach(h=>{if(!h.inv&&Math.abs(u.x-h.x)<7&&Math.abs(h.y+10-u.y)<10){h.inv=70;h.n=Math.max(0,h.n-1);u.x=-999;beep(90)}})});
+ um=um.filter(u=>u.x>cam-20);foes=foes.filter(e=>e.vida>0&&e.x>cam-20);
+ if(p.every(h=>h.n>=CFG.meta)){st='fin';t=0;beep(988)}}
+function draw(){
+ const g=x.createLinearGradient(0,0,0,112);g.addColorStop(0,'#3b6fd4');g.addColorStop(.6,'#8fd0f5');g.addColorStop(1,'#ffe3b0');R(g,0,0,240,144);
+ E('#fff3',200,30,17,17);E('#fff2a8',200,30,11,11);
+ const W=(n,v)=>((n-cam*v)%400+400)%400-60;
+ for(let i=0;i<5;i++){const n=W(i*80,.1),y=30+i%2*14;E('#fff',n,y,14,6);E('#fff',n+10,y-4,10,8);E('#fff',n+22,y,12,5)}
+ for(let i=0;i<8;i++){E('#7a9fc9',W(i*50,.2),118,42,38+i%3*9)}
+ for(let i=0;i<8;i++){E('#5fae7a',W(i*50+20,.35),116,34,18+i%2*8)}
+ for(let i=0;i<8;i++){const n=W(i*50,.6);B('#7a4a26',n+9,90,5,22);E('#1f6b3c',n+11,84,15,13);E('#2f9a50',n+9,81,11,10);E('#6fcf68',n+6,77,5,4)}
+ R('#2f8f3f',0,111,240,8);R('#7ddc5a',0,111,240,2);R('#b9764a',0,119,240,25);R('#7d4a30',0,119,240,2);
+ for(let i=0;i<17;i++){const n=i*16-cam%16;R('#8a5430',n,128,6,3);R('#d59a68',n+8,137,4,2);R('#4fb84a',n+4,109,1,3)}
+ if(st=='fin'){
+  R('#e33',50,108,140,24);for(let i=0;i<14;i++)for(let j=0;j<3;j++)if((i+j)%2)R('#fff',50+i*10,108+j*8,10,8);
+  p.forEach((h,i)=>persona(i?190:50,118,i?-1:1,h.h.pelo,h.h.largo,h.h.ropa));
+  for(let i=0;i<8;i++)comida(CFG.heroes[i%2].comida,78+i*12,120+i%2*6);
+  T(CFG.final,120,40,'#ffe14a');T(CFG.heroes[0].n+' y '+CFG.heroes[1].n,120,56);if(t>60)T('Tocá para repetir',120,72);return}
+ food.forEach(f=>comida(CFG.heroes[f.k].comida,f.x-cam,112-f.y+Math.sin(t/12+f.x)*2));
+ foes.forEach(e=>{persona(e.x-cam,112,-1,'#7a4a26',7,'#3f9c78',1);B('#c0392b',e.x-cam-6,79.5,12,3);T(CFG.enemigo,Math.min(196,e.x-cam),74)});
+ um.forEach(u=>paraguas(u.x-cam,112-u.y));
+ [1-a,a].forEach(i=>{const h=p[i],s=h.x-cam,y=112-h.y;if(h.inv%8<4){persona(s,y,h.d,h.h.pelo,h.h.largo,h.h.ropa,h.m);if(h.hit)R('#f2b58c',h.d>0?s+5:s-15,y-15,10,4)}
+  if(i==a)R('#ffe14a',s-2,y-33,5,3)});
+ p.forEach((h,i)=>{comida(h.h.comida,i?170:10,14);T(h.n+'/'+CFG.meta,i?195:35,13,i==a?'#ffe14a':'#fff')});
+ if(st=='inicio'){T('El gran picnic',120,45,'#ffe14a');T('Cuidado con '+CFG.enemigo,120,62);T('Tocá para empezar',120,79)}}
+let last=0,acc=0;function loop(n){acc+=Math.min(100,n-last);last=n;while(acc>16.6){update();acc-=16.6}draw();requestAnimationFrame(loop)}
+reset();requestAnimationFrame(loop);
+</script></body></html>
